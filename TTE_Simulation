@@ -1,0 +1,89 @@
+## Data generation
+I generated synthetic survival data under a proportional hazards (PH) framework using a Weibull baseline distribution. A binary covariate `z` was simulated from a Bernoulli(0.40) distribution to represent two risk groups. The event times were drawn using the inverse-CDF method for a Weibull PH model with true parameters: shape = 0.6, scale = 1, and log-hazard ratio (β) = 1.0. Independent exponential censoring times were generated to mimic right-censoring, and the observed survival time was defined as the minimum of the event and censoring times. The indicator `status` equals 1 for uncensored events and 0 for censored observations. This data-generation setup allows direct evaluation of how well both parametric (Weibull) and semi-parametric (Cox PH) models can recover the true effect of the covariate under moderate censoring.
+
+
+set.seed(100)
+
+# True parameters
+N  <- 500 # Total sample need to generate
+alpha    <- 0.6 # Shape parameter for weibull
+lambda    <- 1 # Scale parameter for weilbull
+beta_ph   <- 1.0 # Given beta value for PH      
+bern_prob      <- 0.40 # Probability from bernoulli distribution 
+
+# Simulate covariate group 
+z <- rbinom(N, 1, bern_prob)
+
+# Function for inverse CDF sampler
+rweibull_ph <- function(sample, shape, scale, beta, covariate){
+  u <- runif(sample)
+  scale * (-log(u) / exp(beta * covariate))^(1/shape)
+}
+
+# Simulate Event times
+event_t <- rweibull_ph(N, alpha, lambda, beta_ph, z)
+
+# Simulate independent censoring
+cens_r   <- 1.0          
+cens_t   <- rexp(N, rate = cens_r)
+
+# Observed time and censoring status
+obs_t    <- pmin(event_t, cens_t) #observed time
+cens_status  <- as.integer(event_t <= cens_t)   # 1=event, 0=censored
+
+## (1) Censoring rate at follow-up time Tmax
+
+Tmax <- 10
+obs_t_tmax   <- pmin(event_t, cens_t, Tmax)
+cens_status_tmax <- as.integer(event_t <= pmin(cens_t, Tmax))
+
+censor_rate_tmax <- mean(cens_status_tmax == 0)
+censor_rate_tmax
+
+Here, the estimated censoring rate of the simulated data is 32.2% which can be considered as heavy censoring rate when the maximum follow-up time is 10.
+
+
+## Model fitting
+
+### Load packages and create a data frame for simulated data
+library(survival)
+#install.packages("flexsurv")
+library(flexsurv)
+
+data_surv <- data.frame(time = obs_t, status = cens_status, z = z)
+
+
+### (2) Parametric Weibull Model 
+
+# coefficients of the model
+weibull_fit <- flexsurvreg(Surv(time, status) ~ z, data = data_surv, dist = "weibullPH")
+weibull_fit$coefficients 
+
+# hazard ratio(HR) from weibull model
+weibull_hr <- exp(coef(weibull_fit)["z"]) 
+weibull_hr
+
+# Confidence interval of HR
+weibull_hr_ci  <- exp(confint(weibull_fit)["z", , drop = TRUE]) # confidence interval of HR
+weibull_hr_ci
+
+The coefficient for z (beta = 0.9005,HR = 2.46,95% CI: 1.98–3.06) indicates that subjects with z = 1 have approximately 2.5 times higher instantaneous hazard of the event compared to those with z = 0, after accounting for the Weibull baseline hazard. This suggests substantially shorter survival times for the z = 1 group under the proportional hazards assumption.
+
+### (3) Semi-parametric Cox PH model 
+
+# COX PH Model fit
+coxph_fit <- coxph(Surv(time, status) ~ z, data = data_surv)
+coef(coxph_fit)
+
+# PH assumption check
+cox.zph(coxph_fit)
+
+# HR for COX PH model
+coxph_hr <- exp(coef(coxph_fit))
+coxph_hr
+
+# Confidence interval
+coxph_hr_ci  <- exp(confint(coxph_fit))
+coxph_hr_ci 
+
+The semi-parametric Cox PH model estimated a log-hazard ratio of 0.888 (HR = 2.43, 95% CI: 1.95–3.02, p-value = 0.022). This indicates that subjects with z = 1 have approximately 2.4 times higher instantaneous risk of the event compared to those with z = 0. The proportional hazards assumption shows mild deviation (p-value = 0.022), suggesting a possible time dependence of the covariate effect, though the overall model fit remains consistent with the Weibull results.
